@@ -1,9 +1,10 @@
 import cv2 as cv
-import time
-import math
 import mediapipe as mp 
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
+
+import time
+import math
 
 # borderline range of finger measurement
 
@@ -35,26 +36,54 @@ FINGER_MEASUMENTS ={
     }
 }
 
-def joint_ang_calculate(point1, point2, point3):
-    """Return the angle formed by three points, with point3 as the vertex."""
+def joint_ang_calculate(point1, point2, vertex):
+    """Return the angle formed at vertex between point1 and point2"""
+
     # create vector
-    v1 = (point1.x - point3.x, point1.y - point3.y)
-    v2 = (point2.x - point3.x, point2.y - point3.y)
+    v1 = (point1.x - vertex.x, point1.y - vertex.y, point1.z - vertex.z)
+    v2 = (point2.x - vertex.x, point2.y - vertex.y, point2.z - vertex.z)
+
     #  dot product
-    dot_product = v1[0]*v2[0] + v1[1]*v2[1]
+    dot_product = v1[0]*v2[0] + v1[1]*v2[1] + v1[2]*v2[2]
+
     #  magnitude
-    v1_mag = math.hypot(v1[0], v1[1])
-    v2_mag = math.hypot(v2[0], v2[1])
-    if v1_mag*v2_mag == 0:
-        return 0
+    v1_mag = math.hypot(v1[0], v1[1], v1[2])
+    v2_mag = math.hypot(v2[0], v2[1], v2[2])
+
+    if v1_mag < 1e-6 or v2_mag < 1e-6:
+        return 0.0
+    
     #  calculate angle and clamp cosine value to [-1.0, 1.0]
     cos_theta = max(-1.0, min(1.0, dot_product / (v1_mag * v2_mag)))
     angle_deg = math.degrees(math.acos(cos_theta))
+
     return angle_deg
+
+def normalize_dist(point1, point2, scale):
+    x_diff = point1.x - point2.x
+    y_diff = point1.y - point2.y
+    z_diff = point1.z - point2.z
+    dist = math.hypot(x_diff, y_diff, z_diff)
+
+    if scale < 1e-6:
+        return 0.0
     
+    return dist/scale
+
+def scale_calculator(hand):
+    x_diff = hand[0].x - hand[9].x
+    y_diff = hand[0].y - hand[9].y
+    z_diff = hand[0].z - hand[9].z
+    scale = math.hypot(x_diff, y_diff, z_diff)
+
+    return scale
 
 def finger_counter(hand):
     count = 0
+
+    # thumb
+
+
 
 
 
