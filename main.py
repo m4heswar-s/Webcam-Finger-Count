@@ -5,6 +5,60 @@ import mediapipe as mp
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
+# borderline range of finger measurement
+
+FINGER_MEASUMENTS ={
+    "thumb": {
+        "joint_ang": (125, 150),
+        "spread_norm": (0.45, 0.70),
+        "cross_palm_norm": (0.95, 1.25)
+    },
+    "index": {
+        "joint_ang": (120, 155),
+        "reach_delta_norm": (0.05, 0.25),
+        "tip_base_norm": (0.55, 0.85)
+    },
+    "middle": {
+        "joint_ang": (120, 155),
+        "reach_delta_norm": (0.05, 0.30),
+        "tip_base_norm": (0.55, 0.90)
+    },
+    "ring": {
+        "joint_ang": (115, 155),
+        "reach_delta_norm": (0.00, 0.25),
+        "tip_base_norm": (0.50, 0.80)
+    },
+    "pinky": {
+        "joint_ang": (110, 150),
+        "reach_delta_norm": (-0.05, 0.18),
+        "tip_base_norm": (0.40, 0.65)
+    }
+}
+
+def joint_ang_calculate(point1, point2, point3):
+    """Return the angle formed by three points, with point3 as the vertex."""
+    # create vector
+    v1 = (point1.x - point3.x, point1.y - point3.y)
+    v2 = (point2.x - point3.x, point2.y - point3.y)
+    #  dot product
+    dot_product = v1[0]*v2[0] + v1[1]*v2[1]
+    #  magnitude
+    v1_mag = math.hypot(v1[0], v1[1])
+    v2_mag = math.hypot(v2[0], v2[1])
+    if v1_mag*v2_mag == 0:
+        return 0
+    #  calculate angle and clamp cosine value to [-1.0, 1.0]
+    cos_theta = max(-1.0, min(1.0, dot_product / (v1_mag * v2_mag)))
+    angle_deg = math.degrees(math.acos(cos_theta))
+    return angle_deg
+    
+
+def finger_counter(hand):
+    count = 0
+
+
+
+
 def distbetw(p,q):
     diffx = p.x - q.x
     diffy = p.y - q.y
@@ -41,6 +95,7 @@ with vision.HandLandmarker.create_from_options(options) as detector:
 
         if result.hand_landmarks:
             hand1 = result.hand_landmarks[0]
+            finger_count = finger_counter(hand1)
             for i in range(5):
                 if i ==0 :
                     d1 = distbetw(hand1[4],hand1[2])
