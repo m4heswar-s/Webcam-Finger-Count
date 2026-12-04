@@ -1,11 +1,14 @@
 import cv2 as cv
-import mediapipe as mp 
+import mediapipe as mp
+import numpy as np 
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
 import time
 import math
 
+SCREEN_WIDTH = 1000
+SCREEN_HEIGHT = 500
 
 # borderline range of finger measurement
 FINGER_MEASUREMENTS ={
@@ -35,6 +38,46 @@ FINGER_MEASUREMENTS ={
         "tip_base_norm": (0.40, 0.65)
     }
 }
+
+HAND_CONNECTIONS = [
+    # Wrist base
+    (0, 1), (0, 5), (0, 17), (5, 9), (9, 13), (13, 17),
+    # Thumb
+    (1, 2), (2, 3), (3, 4),
+    # Index
+    (5, 6), (6, 7), (7, 8),
+    # Middle
+    (9, 10), (10, 11), (11, 12),
+    # Ring
+    (13, 14), (14, 15), (15, 16),
+    # Pinky
+    (17, 18), (18, 19), (19, 20),
+]
+
+
+def draw_landmark(hand, frame):
+    #Draw line
+    for connections in HAND_CONNECTIONS:
+        pt1 = (int(hand[connections[0]].x*frame.shape[1]), int(hand[connections[0]].y*frame.shape[0]))
+        pt2 = (int(hand[connections[1]].x*frame.shape[1]), int(hand[connections[1]].y*frame.shape[0]))
+        cv.line(
+            frame, 
+            pt1,
+            pt2, 
+            color=(57, 255, 20),
+            thickness=2,
+            lineType=cv.LINE_AA
+        )
+    #Draw dot
+    for i in range(21):
+        cv.circle(
+            frame,
+            (int(hand[i].x*frame.shape[1]), int(hand[i].y*frame.shape[0])),
+            radius=2,
+            color=(0, 0, 255),
+            thickness=-1,
+            lineType=cv.LINE_AA
+        )
 
 
 def joint_ang_calculate(point1, vertex, point2):
@@ -108,13 +151,6 @@ def finger_counter(hand, scale, is_prev_open):
     curr_thumb_spread = normalize_dist(hand[4], hand[5], scale)
     curr_thumb_cross_palm = normalize_dist(hand[4], hand[17], scale)
 
-    # print(
-    # f"Thumb -> ang: {curr_thumb_angle:.1f}, "
-    # f"spread: {curr_thumb_spread:.2f}, "
-    # f"cross: {curr_thumb_cross_palm:.2f}, "
-    # f"prev: {is_prev_open[0]}"
-    # )
-
     if isapproved("thumb", [curr_thumb_angle, curr_thumb_spread, curr_thumb_cross_palm], is_prev_open[0]):
         count += 1
         is_prev_open[0] = True
@@ -145,13 +181,29 @@ def main():
         num_hands = 1
     )
 
+    border_colour = (255, 255, 255)
+    box_colour = (26, 26, 24)
+    offswitch = cv.imread("offswitch.png")
+    offswitch = cv.resize(offswitch, (55, 30))
+    onswitch = cv.imread("onswitch.png")
+
+    window_frame = np.full((SCREEN_HEIGHT, SCREEN_WIDTH, 3), border_colour, dtype=np.uint8)
+    window_frame[5 : -5, 5 : -5] = box_colour
+    window_frame[ : , SCREEN_WIDTH//2-3: SCREEN_WIDTH//2+3] = border_colour
+    window_frame[100:130, 50:105] = offswitch
+    black_box = np.zeros((SCREEN_HEIGHT-10, SCREEN_WIDTH//2 -8, 3), dtype=np.uint8)
+    cv.putText(window_frame, f"Fingers:",(40, 50), cv.FONT_HERSHEY_DUPLEX, 1.5, (62, 185, 68), 1)
+
     webcam = cv.VideoCapture(0)
     start_time = time.monotonic()
+    is_prev_open = [False] * 5 
+    frame_count = -2
+    scale = None
+
+    is_toggled = False
+    has_to_draw = False
 
     with vision.HandLandmarker.create_from_options(options) as detector:
-        is_prev_open = [False] * 5
-        frame_count = 0
-
         while True:
             if not webcam.isOpened():
                 break
@@ -161,24 +213,34 @@ def main():
                 print("Frame is not loaded")
                 break
 
-            frame_count += 1
+
             frame = cv.flip(frame, 1)
             rgb_frame = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
+
+            if is_toggled:
+                frame = black_box.copy()
 
             timestamp = int((time.monotonic()-start_time) *1000)
             mpImage = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
             result = detector.detect_for_video(mpImage, timestamp)
             count = 0
-
             if result.hand_landmarks:
+                frame_count += 1
                 hand = result.hand_landmarks[0]
-                scale = scale_calculator(hand)
+                if has_to_draw:
+                    draw_landmark(hand, frame)
+                if(frame_count == -1 or frame_count > 30):
+                    scale = scale_calculator(hand)
+                    frame_count = 0    
                 count, is_prev_open = finger_counter(hand, scale, is_prev_open)
             else:
                 is_prev_open = [False] * 5
                 
-            cv.putText(frame,f"Fingers: {count}",(int(frame.shape[1]*0.7),int(frame.shape[0]*0.3)),cv.FONT_HERSHEY_SIMPLEX,1,(0,0,0),1)
-            cv.imshow("WebCam", frame)
+            resized_web_frame = cv.resize(frame, (SCREEN_WIDTH//2 -8, SCREEN_HEIGHT-10))
+            window_frame_copy = window_frame.copy()
+            window_frame_copy[5 : -5, SCREEN_WIDTH//2 + 3 : -5] = resized_web_frame
+            cv.putText(window_frame_copy, f"{count}",(230, 50), cv.FONT_HERSHEY_DUPLEX, 1.5, (255, 255, 255), 1)
+            cv.imshow("WebCam", window_frame_copy)
 
             if cv.waitKey(1) & 0xFF == ord("q"):
                 break
