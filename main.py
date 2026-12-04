@@ -6,37 +6,38 @@ from mediapipe.tasks.python import vision
 import time
 import math
 
-# borderline range of finger measurement
 
-FINGER_MEASUMENTS ={
+# borderline range of finger measurement
+FINGER_MEASUREMENTS ={
     "thumb": {
-        "joint_ang": (125, 150),
-        "spread_norm": (0.45, 0.70),
-        "cross_palm_norm": (0.95, 1.25)
+        "joint_ang": (135.0, 160.0),
+        "spread_norm": (0.42, 0.52),
+        "cross_palm_norm": (0.82, 0.96),
     },
     "index": {
-        "joint_ang": (120, 155),
+        "joint_ang": (120.0, 155.0),
         "reach_delta_norm": (0.05, 0.25),
         "tip_base_norm": (0.55, 0.85)
     },
     "middle": {
-        "joint_ang": (120, 155),
+        "joint_ang": (120.0, 155.0),
         "reach_delta_norm": (0.05, 0.30),
         "tip_base_norm": (0.55, 0.90)
     },
     "ring": {
-        "joint_ang": (115, 155),
+        "joint_ang": (115.0, 155.0),
         "reach_delta_norm": (0.00, 0.25),
         "tip_base_norm": (0.50, 0.80)
     },
     "pinky": {
-        "joint_ang": (110, 150),
+        "joint_ang": (110.0, 150.0),
         "reach_delta_norm": (-0.05, 0.18),
         "tip_base_norm": (0.40, 0.65)
     }
 }
 
-def joint_ang_calculate(point1, point2, vertex):
+
+def joint_ang_calculate(point1, vertex, point2):
     """Return the angle formed at vertex between point1 and point2"""
 
     # create vector
@@ -59,6 +60,7 @@ def joint_ang_calculate(point1, point2, vertex):
 
     return angle_deg
 
+
 def normalize_dist(point1, point2, scale):
     x_diff = point1.x - point2.x
     y_diff = point1.y - point2.y
@@ -70,6 +72,7 @@ def normalize_dist(point1, point2, scale):
     
     return dist/scale
 
+
 def scale_calculator(hand):
     x_diff = hand[0].x - hand[9].x
     y_diff = hand[0].y - hand[9].y
@@ -78,90 +81,111 @@ def scale_calculator(hand):
 
     return scale
 
-def finger_counter(hand):
+
+def isapproved(finger, vals_to_check, is_prev_open):
+    finger_values = FINGER_MEASUREMENTS[finger]
+    score = 0
+    for val, key in zip(vals_to_check, finger_values.keys()):
+        if val >= finger_values[key][1]:
+            score += 1
+        elif val < finger_values[key][0]:
+            score -= 1
+        else:
+            score += 1 if is_prev_open else -1 
+
+    if score > 0 :
+        return True
+    elif score < 0:
+        return False
+    else:
+        return is_prev_open
+    
+
+def finger_counter(hand, scale, is_prev_open):
     count = 0
-
     # thumb
+    curr_thumb_angle = joint_ang_calculate(hand[2],hand[3],hand[4])
+    curr_thumb_spread = normalize_dist(hand[4], hand[5], scale)
+    curr_thumb_cross_palm = normalize_dist(hand[4], hand[17], scale)
 
+    # print(
+    # f"Thumb -> ang: {curr_thumb_angle:.1f}, "
+    # f"spread: {curr_thumb_spread:.2f}, "
+    # f"cross: {curr_thumb_cross_palm:.2f}, "
+    # f"prev: {is_prev_open[0]}"
+    # )
 
+    if isapproved("thumb", [curr_thumb_angle, curr_thumb_spread, curr_thumb_cross_palm], is_prev_open[0]):
+        count += 1
+        is_prev_open[0] = True
+    else: 
+        is_prev_open[0] = False
 
+    # remaining fingers
+    remain_finger = ["index", "middle", "ring", "pinky"]
+    for i, k in zip(range(0, 16, 4), range(4)):
+        curr_angle = joint_ang_calculate(hand[5+i],hand[6+i],hand[8+i])
+        curr_tip_wrist_norm = normalize_dist(hand[8+i], hand[0], scale)
+        curr_base_wrist_norm = normalize_dist(hand[5+i], hand[0], scale)
+        curr_tip_base_norm = normalize_dist(hand[8+i], hand[5+i], scale)
+        if isapproved(remain_finger[k], [curr_angle, (curr_tip_wrist_norm - curr_base_wrist_norm), curr_tip_base_norm], is_prev_open[k+1]):
+            count += 1
+            is_prev_open[k+1] = True
+        else: 
+            is_prev_open[k+1] = False
 
+    return count, is_prev_open
 
+def main():
 
-def distbetw(p,q):
-    diffx = p.x - q.x
-    diffy = p.y - q.y
-    diffz = p.z - q.z
-    return math.sqrt(diffx**2 + diffy**2 + diffz**2)
+    base_options = python.BaseOptions(model_asset_path="hand_landmarker.task")
+    options = vision.HandLandmarkerOptions(
+        base_options = base_options,
+        running_mode = vision.RunningMode.VIDEO,
+        num_hands = 1
+    )
 
+    webcam = cv.VideoCapture(0)
+    start_time = time.monotonic()
 
-base_options = python.BaseOptions(model_asset_path="hand_landmarker.task")
-options = vision.HandLandmarkerOptions(
-    base_options = base_options,
-    running_mode = vision.RunningMode.VIDEO,
-    num_hands = 1
-)
+    with vision.HandLandmarker.create_from_options(options) as detector:
+        is_prev_open = [False] * 5
+        frame_count = 0
 
-webcam = cv.VideoCapture(0)
-start_time = time.monotonic()
+        while True:
+            if not webcam.isOpened():
+                break
 
-with vision.HandLandmarker.create_from_options(options) as detector:
-    while True:
-        if not webcam.isOpened():
-            break
+            ret, frame = webcam.read()
+            if not ret:
+                print("Frame is not loaded")
+                break
 
-        ret, frame = webcam.read()
-        if not ret:
-            print("Frame is not loaded")
-            break
-        frame = cv.flip(frame, 1)
-        rgb_frame = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
+            frame_count += 1
+            frame = cv.flip(frame, 1)
+            rgb_frame = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
 
-        timestamp = int((time.monotonic()-start_time) *1000)
-        mpImage = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
-        result = detector.detect_for_video(mpImage, timestamp)
-        count = 0
+            timestamp = int((time.monotonic()-start_time) *1000)
+            mpImage = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+            result = detector.detect_for_video(mpImage, timestamp)
+            count = 0
 
-        if result.hand_landmarks:
-            hand1 = result.hand_landmarks[0]
-            finger_count = finger_counter(hand1)
-            for i in range(5):
-                if i ==0 :
-                    d1 = distbetw(hand1[4],hand1[2])
-                    d2 = distbetw(hand1[2],hand1[0])
-                    d3 = distbetw(hand1[4],hand1[0])
-                    d4 = distbetw(hand1[4],hand1[3])
-                    d5 = distbetw(hand1[3],hand1[0])
-                    d6 = distbetw(hand1[4],hand1[0])
-                    d7 = distbetw(hand1[4],hand1[3])
-                    d8 = distbetw(hand1[3],hand1[2])
-                    d9 = distbetw(hand1[4],hand1[2])
-                    d10 = distbetw(hand1[4],hand1[1])
-                    d11 = distbetw(hand1[1],hand1[0])
-                    d12 = distbetw(hand1[4],hand1[0])
-                    
-                else:
-                    d1 = distbetw(hand1[4+i*4],hand1[1+i*4])
-                    d2 = distbetw(hand1[1+i*4],hand1[0])
-                    d3 = distbetw(hand1[4+i*4],hand1[0])
-                    d4 = distbetw(hand1[4+i*4],hand1[3+i*4])
-                    d5 = distbetw(hand1[3+i*4],hand1[0])
-                    d6 = distbetw(hand1[4+i*4],hand1[0])
-                    d7 = distbetw(hand1[4+i*4],hand1[3+i*4])
-                    d8 = distbetw(hand1[3+i*4],hand1[2+i*4])
-                    d9 = distbetw(hand1[4+i*4],hand1[2+i*4])
-                    d10 = distbetw(hand1[4+i*4],hand1[2+i*4])
-                    d11 = distbetw(hand1[2+i*4],hand1[0])
-                    d12 = distbetw(hand1[4+i*4],hand1[0])
+            if result.hand_landmarks:
+                hand = result.hand_landmarks[0]
+                scale = scale_calculator(hand)
+                count, is_prev_open = finger_counter(hand, scale, is_prev_open)
+            else:
+                is_prev_open = [False] * 5
+                
+            cv.putText(frame,f"Fingers: {count}",(int(frame.shape[1]*0.7),int(frame.shape[0]*0.3)),cv.FONT_HERSHEY_SIMPLEX,1,(0,0,0),1)
+            cv.imshow("WebCam", frame)
 
-                if d3/(d1+d2) >= 0.9 and d6/(d4+d5) >= 0.9 and d9/(d7+d8) >= 0.9 and d12/(d10+d11) >= 0.9:
-                    count +=1
-        cv.putText(frame,f"Fingers: {count}",(int(frame.shape[1]*0.7),int(frame.shape[0]*0.3)),cv.FONT_HERSHEY_SIMPLEX,1,(0,0,0),1)
-        cv.imshow("WebCam", frame)
+            if cv.waitKey(1) & 0xFF == ord("q"):
+                break
 
-        if cv.waitKey(1) & 0xFF == ord("q"):
-            break
+    webcam.release()
+    cv.destroyAllWindows()
+    print("Program Ended!")
 
-webcam.release()
-cv.destroyAllWindows()
-print("Program Ended!")
+if __name__ == "__main__":
+    main()
