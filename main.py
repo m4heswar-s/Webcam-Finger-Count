@@ -172,6 +172,17 @@ def finger_counter(hand, scale, is_prev_open):
 
     return count, is_prev_open
 
+
+def changeWindow(event, x, y, flags, state):
+    if event == cv.EVENT_LBUTTONDOWN and 50 < x < 105 and 100 < y < 130:
+        if state["is_toggled"]:
+            state["window_frame"][100:130, 50:105] = state["switch"][0]
+            state["is_toggled"] = False
+        else:
+            state["window_frame"][100:130, 50:105] = state["switch"][1]
+            state["is_toggled"] = True
+
+
 def main():
 
     base_options = python.BaseOptions(model_asset_path="hand_landmarker.task")
@@ -186,6 +197,7 @@ def main():
     offswitch = cv.imread("offswitch.png")
     offswitch = cv.resize(offswitch, (55, 30))
     onswitch = cv.imread("onswitch.png")
+    onswitch = cv.resize(onswitch, (55, 30))
 
     window_frame = np.full((SCREEN_HEIGHT, SCREEN_WIDTH, 3), border_colour, dtype=np.uint8)
     window_frame[5 : -5, 5 : -5] = box_colour
@@ -200,8 +212,15 @@ def main():
     frame_count = -2
     scale = None
 
-    is_toggled = False
-    has_to_draw = False
+
+    cv.namedWindow("FINGER COUNTER")
+    has_to_draw = True
+    state = {
+        "switch": [offswitch, onswitch],
+        "window_frame": window_frame,
+        "is_toggled": False
+    }
+    cv.setMouseCallback("FINGER COUNTER", changeWindow, state)
 
     with vision.HandLandmarker.create_from_options(options) as detector:
         while True:
@@ -217,7 +236,7 @@ def main():
             frame = cv.flip(frame, 1)
             rgb_frame = cv.cvtColor(frame, cv.COLOR_BGR2RGB)
 
-            if is_toggled:
+            if state["is_toggled"]:
                 frame = black_box.copy()
 
             timestamp = int((time.monotonic()-start_time) *1000)
@@ -240,10 +259,12 @@ def main():
             window_frame_copy = window_frame.copy()
             window_frame_copy[5 : -5, SCREEN_WIDTH//2 + 3 : -5] = resized_web_frame
             cv.putText(window_frame_copy, f"{count}",(230, 50), cv.FONT_HERSHEY_DUPLEX, 1.5, (255, 255, 255), 1)
-            cv.imshow("WebCam", window_frame_copy)
+            cv.imshow("FINGER COUNTER", window_frame_copy)
 
             if cv.waitKey(1) & 0xFF == ord("q"):
                 break
+            if cv.getWindowProperty("FINGER COUNTER", cv.WND_PROP_VISIBLE) < 1:
+                 break
 
     webcam.release()
     cv.destroyAllWindows()
